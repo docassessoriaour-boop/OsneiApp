@@ -1,50 +1,68 @@
--- Liberação de acesso - Novo Horizonte
--- Execute este roteiro pelo setor de desenvolvimento após multi_empresa_migration.sql.
---
--- Dados:
---   Empresa/CNPJ: Novo Horizonte - 56.956.061/0001-81
---   Usuário: nhci@docconsultoria.com.br
---
--- 1) No Supabase Dashboard, acesse Authentication > Users e crie/atualize:
---      Email: nhci@docconsultoria.com.br
---      Senha: informada diretamente ao setor de desenvolvimento
---      Email confirmed: sim
---
--- 2) Depois execute o SQL abaixo para criar/confirmar a empresa e vincular o usuário.
+-- Vínculo de acesso ao Novo Horizonte Casa dos Idosos (56.956.061/0001-81).
+-- No Supabase, confira a conta em Authentication > Users.
+-- Execute no SQL Editor após preencher email_acesso com o e-mail de login.
+-- O usuário precisa existir no Auth, ter o e-mail confirmado e ter senha definida.
 
-CREATE TABLE IF NOT EXISTS public.companies (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  name TEXT NOT NULL,
-  cnpj TEXT NOT NULL,
-  cnpj_digits TEXT NOT NULL UNIQUE,
-  active BOOLEAN NOT NULL DEFAULT TRUE,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
+DO $$
+DECLARE
+  email_acesso CONSTANT text := lower(trim(''));
+  usuario auth.users%ROWTYPE;
+  empresa_id uuid;
+  perfil_id uuid;
+BEGIN
+  IF email_acesso = '' THEN
+    RAISE EXCEPTION 'Preencha email_acesso com o e-mail de login.';
+  END IF;
 
-ALTER TABLE public.profiles
-  ADD COLUMN IF NOT EXISTS company_id UUID REFERENCES public.companies(id);
+  SELECT *
+    INTO usuario
+    FROM auth.users
+    WHERE lower(email) = email_acesso
+      AND deleted_at IS NULL;
 
-INSERT INTO public.companies (name, cnpj, cnpj_digits, active)
-VALUES ('Novo Horizonte', '56.956.061/0001-81', '56956061000181', TRUE)
-ON CONFLICT (cnpj_digits) DO UPDATE SET
-  name = EXCLUDED.name,
-  cnpj = EXCLUDED.cnpj,
-  active = TRUE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Conta não encontrada em Authentication > Users.';
+  END IF;
 
-UPDATE public.profiles
-SET
-  full_name = COALESCE(NULLIF(full_name, ''), 'Novo Horizonte'),
-  email = 'nhci@docconsultoria.com.br',
-  role = 'admin',
-  company_id = (SELECT id FROM public.companies WHERE cnpj_digits = '56956061000181')
-WHERE email = 'nhci@docconsultoria.com.br';
+  IF usuario.email_confirmed_at IS NULL THEN
+    RAISE EXCEPTION 'O e-mail da conta ainda precisa ser confirmado.';
+  END IF;
 
--- Conferência final: deve retornar o usuário com role admin e a empresa Novo Horizonte.
-SELECT
-  p.email,
-  p.role,
-  c.name AS empresa,
-  c.cnpj
-FROM profiles p
-JOIN public.companies c ON c.id = p.company_id
-WHERE p.email = 'nhci@docconsultoria.com.br';
+  IF NULLIF(usuario.encrypted_password, '') IS NULL THEN
+    RAISE EXCEPTION 'A conta ainda precisa definir uma senha.';
+  END IF;
+
+  IF usuario.banned_until > now() THEN
+    RAISE EXCEPTION 'A conta está bloqueada em Authentication > Users.';
+  END IF;
+
+  SELECT id
+    INTO empresa_id
+    FROM public.companies
+    WHERE cnpj_digits = '56956061000181'
+      AND active IS TRUE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'O CNPJ do Novo Horizonte precisa estar ativo em public.companies.';
+  END IF;
+
+  INSERT INTO public.profiles AS perfil (id, full_name, email, role, company_id)
+    VALUES (
+      usuario.id,
+      COALESCE(NULLIF(usuario.raw_user_meta_data->>'full_name', ''), 'Novo Horizonte'),
+      usuario.email,
+      'user',
+      empresa_id
+    )
+  ON CONFLICT (id) DO UPDATE
+    SET email = EXCLUDED.email, company_id = EXCLUDED.company_id
+    WHERE perfil.company_id IS NULL OR perfil.company_id = EXCLUDED.company_id
+  RETURNING id INTO perfil_id;
+
+  IF perfil_id IS NULL THEN
+    RAISE EXCEPTION 'A conta já está vinculada a outro CNPJ.';
+  END IF;
+
+  RAISE NOTICE 'Conta vinculada ao Novo Horizonte. CNPJ para login: 56.956.061/0001-81.';
+END;
+$$;
