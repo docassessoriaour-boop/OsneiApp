@@ -325,6 +325,29 @@ export default function Conciliacao() {
     }
   }
 
+  async function reconcileAdvance() {
+    if (!selectedTx || selectedTx.tipo !== 'debito' || selectedMovement || processing.current) return
+    const candidates = matchingEntries(selectedTx, bills, Infinity, dbTransactions)
+    if (candidates.length && !window.confirm('Há lançamento com este valor. Se o adiantamento já foi registrado, cancele e vincule o lançamento existente. Deseja registrar um novo adiantamento?')) return
+    processing.current = true
+    setBusy(true)
+    setFeedback('')
+    try {
+      const { error } = await supabase.rpc('reconcile_bank_advance', { p_transaction: selectedTx })
+      if (error) throw error
+      setImportedTxs(prev => prev.filter(t => t.id !== selectedTx.id))
+      setReconcileDialogOpen(false)
+      setSelectedTx(null)
+      setFeedback('Adiantamento registrado em Contas a Pagar e conciliado com o débito.')
+    } catch (error) {
+      setFeedback(reconciliationError(error))
+    } finally {
+      await reloadFinancialData()
+      processing.current = false
+      setBusy(false)
+    }
+  }
+
   async function handleCreateAndReconcile() {
     if (!selectedTx) return
     if (!newEntryCategoryId) {
@@ -671,6 +694,7 @@ export default function Conciliacao() {
                           variant="ghost" 
                           onClick={() => {
                             setSelectedTx(t)
+                            setFeedback('')
                             setDialogCounterpartId(t.bank_account_id === selectedBankId ? counterpartId : suggestCounterpart(bankAccounts.find(a => a.id === t.bank_account_id), bankAccounts))
                             setNewEntryCategoryId('')
                             setReconcileSearch('')
@@ -716,8 +740,14 @@ export default function Conciliacao() {
                 </div>
               </div>
 
-              <div className="rounded-lg border p-4 space-y-3">
-                <Label>Transferência entre contas da empresa</Label>
+              {feedback && <p role="status" className="text-sm">{feedback}</p>}
+              {selectedTx.tipo === 'debito' && !selectedMovement && <div className="rounded-lg border p-4 space-y-2">
+                <Label>Adiantamento</Label>
+                <p className="text-sm text-muted-foreground">Registre um novo adiantamento já pago com a data, o valor e a descrição deste Pix ou débito. Se ele já estiver em Contas a Pagar, use a busca abaixo.</p>
+                <Button disabled={busy} onClick={reconcileAdvance}>Registrar adiantamento e conciliar</Button>
+              </div>}
+              <details open={selectedMovement ? true : undefined} className="rounded-lg border p-4 space-y-3">
+                <summary className="cursor-pointer">Transferência entre contas da empresa</summary>
                 <p className="text-sm text-muted-foreground">{selectedTx.tipo === 'debito' ? 'Saída da conta deste extrato e entrada na conta abaixo.' : 'Entrada na conta deste extrato e saída da conta abaixo.'} Não gera receita ou despesa.</p>
                 {selectedMovement && !selectedMovement.validDirection && <p className="text-sm text-red-600">O sentido da movimentação não corresponde ao tipo da conta. Confira a conta selecionada e eventuais estornos.</p>}
                 <Select disabled={busy} value={dialogCounterpartId} onChange={e => setDialogCounterpartId(e.target.value)}>
@@ -725,7 +755,7 @@ export default function Conciliacao() {
                   {bankAccounts.filter(a => a.id !== selectedTx.bank_account_id).map(a => <option key={a.id} value={a.id}>{a.nome}</option>)}
                 </Select>
                 <Button disabled={busy || !dialogCounterpartId || (!!selectedMovement && !selectedMovement.validDirection)} onClick={reconcileTransfer}>Conciliar como transferência</Button>
-              </div>
+              </details>
               {!selectedMovement && <>
               <div className="space-y-2">
                 <Label>Vincular a um lançamento existente</Label>

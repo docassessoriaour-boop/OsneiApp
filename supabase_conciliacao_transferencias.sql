@@ -264,6 +264,52 @@ BEGIN
 END;
 $$;
 
+-- O usuário confirmou um adiantamento novo, mesmo se houver outro título de igual valor.
+CREATE OR REPLACE FUNCTION public.reconcile_bank_advance(p_transaction JSONB)
+RETURNS VOID LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  company UUID;
+  tx public.bank_transactions%ROWTYPE;
+  bill_id UUID;
+  category UUID;
+  result JSONB;
+  imported BOOLEAN := p_transaction->>'id' LIKE 'temp-%';
+BEGIN
+  SELECT company_id INTO company FROM public.profiles WHERE id=auth.uid() AND role IN ('admin','manager');
+  IF company IS NULL THEN RAISE EXCEPTION 'Acesso não autorizado.' USING ERRCODE='42501'; END IF;
+  PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(company::text, 86731));
+  IF imported THEN
+    tx := jsonb_populate_record(NULL::public.bank_transactions, p_transaction - 'id');
+  ELSE
+    SELECT * INTO STRICT tx FROM public.bank_transactions
+      WHERE id=(p_transaction->>'id')::uuid AND company_id=company FOR UPDATE;
+    IF EXISTS (SELECT 1 FROM public.bills WHERE bank_transaction_id=tx.id)
+      OR EXISTS (SELECT 1 FROM public.incomes WHERE bank_transaction_id=tx.id) THEN
+      RAISE EXCEPTION 'Esta movimentação já possui lançamento financeiro.';
+    END IF;
+  END IF;
+  IF tx.tipo IS DISTINCT FROM 'debito' OR tx.transfer_id IS NOT NULL OR tx.valor <= 0 THEN
+    RAISE EXCEPTION 'Selecione um débito para registrar o adiantamento.';
+  END IF;
+  SELECT id INTO category FROM public.transaction_categories
+    WHERE company_id=company AND tipo='despesa' AND lower(nome)='adiantamento' ORDER BY id LIMIT 1;
+  INSERT INTO public.bills(company_id,descricao,categoria,category_id,valor,vencimento,status,bank_account_id,payment_date,bank_transaction_id)
+    VALUES(company,tx.descricao,'Adiantamento',category,tx.valor,tx.data,
+      CASE WHEN imported THEN 'pendente' ELSE 'pago' END,tx.bank_account_id,
+      CASE WHEN NOT imported THEN tx.data END,tx.id) RETURNING id INTO bill_id;
+  IF imported THEN
+    result := public.reconcile_statement_transaction(p_transaction - 'category_id',NULL,bill_id,false);
+    IF result->>'result' IS DISTINCT FROM 'matched' THEN
+      RAISE EXCEPTION 'Este movimento do extrato já foi registrado. Confira o lançamento existente.';
+    END IF;
+  ELSE
+    UPDATE public.bank_transactions SET categoria='Adiantamento',category_id=category,status='conciliado' WHERE id=tx.id;
+  END IF;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.reconcile_bank_advance(JSONB) FROM PUBLIC,anon;
+GRANT EXECUTE ON FUNCTION public.reconcile_bank_advance(JSONB) TO authenticated;
+
 REVOKE ALL ON FUNCTION public.save_reconciliation_account(UUID,UUID) FROM PUBLIC,anon;
 REVOKE ALL ON FUNCTION public.reconcile_statement_transaction(JSONB,UUID,UUID,BOOLEAN) FROM PUBLIC,anon;
 REVOKE ALL ON FUNCTION public.delete_reconciled_transfer(UUID) FROM PUBLIC,anon;

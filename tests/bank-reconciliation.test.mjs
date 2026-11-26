@@ -57,7 +57,7 @@ await db.exec(`
   INSERT INTO profiles VALUES('${user}','${company}','admin');
   CREATE TABLE bank_accounts(id uuid PRIMARY KEY,company_id uuid,saldo_atual numeric DEFAULT 0);
   INSERT INTO bank_accounts VALUES('${current}','${company}',10000),('${investment}','${company}',5000),('${foreignAccount}','${foreignCompany}',500);
-  CREATE TABLE transaction_categories(id uuid PRIMARY KEY,company_id uuid,nome text);
+  CREATE TABLE transaction_categories(id uuid PRIMARY KEY,company_id uuid,nome text,tipo text);
   CREATE TABLE bank_transactions(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),company_id uuid,bank_account_id uuid REFERENCES bank_accounts(id),
     data date,descricao text,valor numeric,tipo text,origem text,categoria text,category_id uuid,status text,created_at timestamptz DEFAULT now());
   CREATE TABLE incomes(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),company_id uuid,descricao text,valor numeric,vencimento date,status text,
@@ -144,6 +144,19 @@ assert.equal((await ingest(parse('old-manual-other',75,'APLICACAO CDB',investmen
 // A exclusão da transferência reverte ambas as contas na mesma transação.
 await db.query('SELECT public.delete_reconciled_transfer($1)',[applied.transfer_id])
 assert.equal(await scalar(`SELECT count(*)::int AS value FROM bank_transactions WHERE transfer_id='${applied.transfer_id}'`),0)
+const pix = parse('pix-advance', -700, 'Pix enviado - Clara', current, '20261031')
+const advance = tx => db.query('SELECT public.reconcile_bank_advance($1::jsonb)', [JSON.stringify(tx)])
+const beforeAdvance = await balance(current)
+await advance(pix)
+await assert.rejects(() => advance(pix), /já foi registrado/)
+assert.equal(await balance(current), beforeAdvance - 700)
+assert.equal(await scalar("SELECT count(*)::int AS value FROM bills WHERE categoria='Adiantamento' AND valor=700 AND status='pago' AND payment_date='2026-10-31'"), 1)
+const saved = (await db.query(`INSERT INTO bank_transactions(company_id,bank_account_id,data,descricao,valor,tipo,origem)
+  VALUES('${company}','${current}','2026-10-31','Outro Pix',700,'debito','manual') RETURNING id`)).rows[0]
+const beforeSaved = await balance(current)
+await advance(saved)
+await assert.rejects(() => advance(saved), /já possui lançamento/)
+assert.equal(await balance(current), beforeSaved)
 await db.exec("UPDATE profiles SET role='user'")
 await assert.rejects(() => ingest(parse('unauthorized',1,'Teste')),/não autorizado/)
 assert.equal(await scalar("SELECT has_function_privilege('anon','public.reconcile_statement_transaction(jsonb,uuid,uuid,boolean)','EXECUTE') AS value"),false)
