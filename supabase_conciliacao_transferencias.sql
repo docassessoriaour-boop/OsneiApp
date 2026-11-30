@@ -194,6 +194,20 @@ BEGIN
 
   source_table := CASE WHEN direction='credito' THEN 'incomes' ELSE 'bills' END;
   status_paid := CASE WHEN direction='credito' THEN 'recebido' ELSE 'pago' END;
+  -- Verificar baixas antigas mesmo quando a nova descrição ou o formato do extrato mudou.
+  EXECUTE format('SELECT EXISTS(SELECT 1 FROM public.%I f
+    LEFT JOIN public.bank_transactions t ON t.id=f.bank_transaction_id AND t.company_id=f.company_id
+    WHERE f.company_id=$1 AND f.valor=$2 AND f.status=$4
+      AND ((t.id IS NULL AND (f.bank_account_id IS NULL OR f.bank_account_id=$3)
+            AND abs(coalesce(f.payment_date,f.vencimento)::date-$5)<=7)
+        OR (t.bank_account_id=$3 AND t.valor=$2 AND t.tipo=$6 AND t.transfer_id IS NULL
+            AND (t.origem IS DISTINCT FROM ''manual'' OR t.reconciliation_key IS NOT NULL OR t.statement_id IS NOT NULL)
+            AND (t.statement_id IS NULL OR $7 IS NULL OR t.statement_id=$7)
+            AND abs(t.data-$5)<=7)))',source_table)
+    INTO has_financial_candidate USING company,amount,account,status_paid,posted,direction,statement;
+  IF has_financial_candidate THEN
+    RAISE EXCEPTION 'Há uma baixa anterior compatível. Confira o vínculo antes de processar este movimento.';
+  END IF;
   IF p_item_id IS NOT NULL THEN
     EXECUTE format('SELECT id,valor,status,bank_account_id,bank_transaction_id,category_id,categoria FROM public.%I WHERE id=$1 AND company_id=$2 FOR UPDATE',source_table)
       INTO entry USING p_item_id,company;

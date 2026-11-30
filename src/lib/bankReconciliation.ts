@@ -129,6 +129,21 @@ export function sameStatementTransaction(a: StatementTransaction, b: StatementTr
     && normalizeBankText(a.descricao) === normalizeBankText(b.descricao) && !b.transfer_id
 }
 
+export function possiblePriorSettlement(tx: StatementTransaction, entries: (Income | Bill)[], transactions: StatementTransaction[]) {
+  return entries.some(item => {
+    if (!['recebido', 'pago'].includes(item.status) || cents(item.valor) !== cents(tx.valor)) return false
+    const linked = transactions.find(t => t.id === item.bank_transaction_id)
+    if (linked) {
+      if (linked.transfer_id || linked.bank_account_id !== tx.bank_account_id || linked.tipo !== tx.tipo
+        || cents(linked.valor) !== cents(tx.valor)) return false
+      if (linked.origem === 'manual' && !linked.reconciliation_key && !linked.statement_id) return false
+      if (linked.statement_id && tx.statement_id && linked.statement_id !== tx.statement_id) return false
+    } else if (item.bank_account_id && item.bank_account_id !== tx.bank_account_id) return false
+    const date = linked?.data || item.payment_date || item.vencimento
+    return Math.abs(Date.parse(date) - Date.parse(tx.data)) <= 7 * 86400000
+  })
+}
+
 export function matchingEntries(tx: BankTransaction, entries: (Income | Bill)[], days = 7, transactions: StatementTransaction[] = []) {
   return entries.filter(item => {
     const manual = transactions.find(t => t.id === item.bank_transaction_id && t.origem === 'manual' && !t.transfer_id

@@ -6,7 +6,7 @@ import { useClinic } from '@/lib/clinicConfig'
 import { printPDF, formatCurrencyPDF, formatDatePDF, printReceipt } from '@/lib/pdf'
 import type { Bill, Income, TransactionCategory, Patient, Invoice } from '@/lib/types'
 import { supabase } from '@/lib/supabase'
-import { investmentMovement, suggestCounterpart, parseBankStatement, sameStatementTransaction, matchingEntries, safeAutomaticMatch, normalizeBankText } from '@/lib/bankReconciliation'
+import { possiblePriorSettlement, investmentMovement, suggestCounterpart, parseBankStatement, sameStatementTransaction, matchingEntries, safeAutomaticMatch, normalizeBankText } from '@/lib/bankReconciliation'
 import type { StatementTransaction as BankTransaction, ReconciliationAccount as BankAccount } from '@/lib/bankReconciliation'
 import { PageHeader } from '@/components/shared/PageHeader'
 import { Card } from '@/components/ui/card'
@@ -93,6 +93,9 @@ export default function Conciliacao() {
     const otherAccount = transferAccount || (movement ? counterpartId : '')
     if (movement && !movement.validDirection) throw new Error('Confira o sentido da aplicação ou resgate. Estornos precisam de revisão.')
     if (movement && !otherAccount) throw new Error('Selecione a conta correspondente para aplicação e resgate.')
+    if (!otherAccount && possiblePriorSettlement(tx, tx.tipo === 'credito' ? incomes : bills, dbTransactions)) {
+      throw new Error('Há uma baixa anterior compatível. Confira o vínculo antes de processar este movimento.')
+    }
     const { data, error } = await supabase.rpc('reconcile_statement_transaction', {
       p_transaction: { ...tx, category_id: tx.category_id || null },
       p_counterpart_id: otherAccount || null,
@@ -157,7 +160,9 @@ export default function Conciliacao() {
       accepted.push(tx)
     }
     setImportedTxs(prev => [...prev, ...applyAutoCategorization(accepted)])
-    setFeedback(`${accepted.length} lançamento(s) importado(s). ${duplicates} duplicado(s), ${outside} fora do período e ${result.ignored} linha(s) inválida(s) ignorados.`)
+    const prior = accepted.filter(tx => !investmentMovement(tx, bankAccounts.find(a => a.id === tx.bank_account_id))
+      && possiblePriorSettlement(tx, tx.tipo === 'credito' ? incomes : bills, dbTransactions)).length
+    setFeedback(`${accepted.length} linha(s) na prévia, ${prior} com possível baixa anterior para revisão. ${duplicates} duplicado(s), ${outside} fora do período e ${result.ignored} linha(s) inválida(s) ignorados.`)
   }
 
   async function processImported(transactions: BankTransaction[], onlyMatches = false) {
@@ -170,6 +175,7 @@ export default function Conciliacao() {
         const movement = investmentMovement(tx, bankAccounts.find(a => a.id === tx.bank_account_id))
         if (movement && (!movement.validDirection || !counterpartId)) { review++; continue }
         const source = tx.tipo === 'credito' ? incomes : bills
+        if (!movement && possiblePriorSettlement(tx, source, dbTransactions)) { review++; continue }
         const candidates = matchingEntries(tx, source, Infinity, dbTransactions)
         const match = movement ? undefined : safeAutomaticMatch(tx, source, dbTransactions)
         // Não repetir uma baixa no mesmo lote nem criar outra conta para um candidato incerto.
