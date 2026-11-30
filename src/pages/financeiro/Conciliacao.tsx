@@ -53,7 +53,20 @@ export default function Conciliacao() {
   const [feedback, setFeedback] = useState('')
   const dataError = billsError || incomesError || transactionsError || accountsError
   const loadingData = loadingBills || loadingIncomes || loadingTransactions || loadingAccounts || !!dataError
-  const pendingImports = importedTxs.filter(t => t.bank_account_id === selectedBankId)
+  const [previewAccount, setPreviewAccount] = useState('')
+  const preview = !!selectedBankId && previewAccount === selectedBankId
+  const { pendingImports, priorImports } = useMemo(() => {
+    const pendingImports: BankTransaction[] = [], priorImports: BankTransaction[] = []
+    for (const tx of importedTxs) {
+      if (tx.bank_account_id !== selectedBankId) continue
+      if (dbTransactions.some(saved => sameStatementTransaction(tx, saved))) continue
+      const prior = !investmentMovement(tx, bankAccounts.find(a => a.id === selectedBankId))
+        && possiblePriorSettlement(tx, tx.tipo === 'credito' ? incomes : bills, dbTransactions)
+      if (prior) priorImports.push(tx)
+      else pendingImports.push(tx)
+    }
+    return { pendingImports, priorImports }
+  }, [importedTxs, selectedBankId, dbTransactions, bankAccounts, incomes, bills])
   const selectedMovement = selectedTx ? investmentMovement(selectedTx, bankAccounts.find(a => a.id === selectedTx.bank_account_id)) : null
 
   useEffect(() => {
@@ -61,7 +74,7 @@ export default function Conciliacao() {
   }, [selectedBankId, bankAccounts])
 
   useEffect(() => {
-    setImportedTxs([]); setSelectedBankId(''); setSelectedTx(null)
+    setImportedTxs([]); setPreviewAccount(''); setSelectedBankId(''); setSelectedTx(null)
     setReconcileDialogOpen(false); setFeedback('')
   }, [profile?.company_id])
 
@@ -109,7 +122,7 @@ export default function Conciliacao() {
 
   // Merge transactions
   const allTransactions = useMemo(() => {
-    const list = [...dbTransactions, ...importedTxs]
+    const list = preview ? pendingImports : [...dbTransactions, ...pendingImports]
     return list
       .filter(t => {
         const matchesBank = !selectedBankId || t.bank_account_id === selectedBankId
@@ -119,7 +132,7 @@ export default function Conciliacao() {
         return matchesBank && matchesCat && matchesType && matchesSearch
       })
       .sort((a, b) => new Date(b.data).getTime() - new Date(a.data).getTime())
-  }, [dbTransactions, importedTxs, selectedBankId, filterCat, filterType, search])
+  }, [dbTransactions, pendingImports, preview, selectedBankId, filterCat, filterType, search])
 
   const totals = useMemo(() => {
     const credit = allTransactions.filter(t => t.tipo === 'credito').reduce((s, t) => s + t.valor, 0)
@@ -160,9 +173,8 @@ export default function Conciliacao() {
       accepted.push(tx)
     }
     setImportedTxs(prev => [...prev, ...applyAutoCategorization(accepted)])
-    const prior = accepted.filter(tx => !investmentMovement(tx, bankAccounts.find(a => a.id === tx.bank_account_id))
-      && possiblePriorSettlement(tx, tx.tipo === 'credito' ? incomes : bills, dbTransactions)).length
-    setFeedback(`${accepted.length} linha(s) na prévia, ${prior} com possível baixa anterior para revisão. ${duplicates} duplicado(s), ${outside} fora do período e ${result.ignored} linha(s) inválida(s) ignorados.`)
+    setPreviewAccount(selectedBankId)
+    setFeedback(`Extrato lido. ${duplicates} linha(s) repetida(s), ${outside} fora do período e ${result.ignored} inválida(s) ignoradas.`)
   }
 
   async function processImported(transactions: BankTransaction[], onlyMatches = false) {
@@ -590,6 +602,18 @@ export default function Conciliacao() {
         </Card>
       )}
       {dataError && <div role="alert" className="rounded-lg border border-red-300 p-4 text-sm flex items-center justify-between gap-3"><p>Não foi possível carregar todos os dados financeiros. Atualize antes de conciliar.</p><Button variant="outline" onClick={reloadFinancialData}>Atualizar dados</Button></div>}
+      {selectedBankId && previewAccount === selectedBankId && <div className="space-y-2 rounded-lg border p-4 text-sm">
+        <div className="flex items-center justify-between">
+          <strong>{pendingImports.length} lançamento(s) para conferir</strong>
+          <Button variant="outline" onClick={() => setPreviewAccount('')}>Ver histórico</Button>
+        </div>
+        {priorImports.length > 0 && <details>
+          <summary className="cursor-pointer">Possíveis baixas anteriores ({priorImports.length})</summary>
+          <ul>{priorImports.map(tx => <li key={tx.id}>{formatDate(tx.data)} · {tx.descricao} · {formatCurrency(tx.valor)}</li>)}</ul>
+        </details>}
+      </div>}
+      {!preview && selectedBankId && importedTxs.some(tx => tx.bank_account_id === selectedBankId) &&
+        <Button variant="outline" onClick={() => setPreviewAccount(selectedBankId)}>Voltar à conferência</Button>}
       {feedback && <div role="status" className="rounded-lg border bg-muted/30 p-4 text-sm">{feedback}</div>}
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
