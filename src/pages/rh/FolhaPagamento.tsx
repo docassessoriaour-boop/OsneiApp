@@ -1023,7 +1023,7 @@ export default function FolhaPagamento() {
   }
 
   // PDF Pay Receipt
-  function printReceipt(p: Payroll) {
+  function receiptDocument(p: Payroll) {
     const emp = employees.find(e => e.id === p.funcionarioId)
     const isWeeklyVtReceipt = (p.observacoes || '').includes('VT semanal')
     const periodo = p.periodoInicio && p.periodoFim
@@ -1065,7 +1065,7 @@ export default function FolhaPagamento() {
         <div class="signature-line"><hr/><span>Funcionário</span></div>
       </div>
     `
-    printPDF(`${isWeeklyVtReceipt ? 'Recibo de Vale Transporte' : 'Recibo de Pagamento'} — ${p.funcionarioNome}`, html, clinic)
+    return { title: `${isWeeklyVtReceipt ? 'Recibo de Vale Transporte' : 'Recibo de Pagamento'} — ${p.funcionarioNome}`, bodyHtml: html }
   }
 
   function printRelatorio() {
@@ -1242,6 +1242,9 @@ export default function FolhaPagamento() {
         description="Gerenciamento da folha de pagamento"
       >
         <div className="flex gap-2">
+          <Button variant="outline" disabled={!filtered.length} onClick={() =>
+            printPDF('Recibos dos funcionários', '', clinic, { documents: filtered.map(receiptDocument) })
+          }><Printer className="h-4 w-4" /> Imprimir recibos ({filtered.length})</Button>
           <Button variant="outline" onClick={printRelatorio} className="gap-2 text-primary border-primary/20 bg-primary/5">
             <Printer className="h-4 w-4" /> Imprimir Relatório
           </Button>
@@ -1358,7 +1361,7 @@ export default function FolhaPagamento() {
                         <Button variant="ghost" size="icon" title="Gerar Conta a Pagar (Pendente)" onClick={() => gerarContaPagar(p)}>
                           <Banknote className="h-4 w-4 text-emerald-600" />
                         </Button>
-                        <Button variant="ghost" size="icon" title="Gerar Recibo PDF" onClick={() => printReceipt(p)}>
+                        <Button variant="ghost" size="icon" title="Gerar Recibo PDF" onClick={() => { const doc = receiptDocument(p); printPDF(doc.title, doc.bodyHtml, clinic) }}>
                           <FileText className="h-4 w-4 text-blue-600" />
                         </Button>
                         <Button variant="ghost" size="icon" onClick={() => openEdit(p)}>

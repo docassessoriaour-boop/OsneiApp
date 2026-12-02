@@ -14,6 +14,7 @@ export function printPDF(
   bodyHtml: string,
   clinic?: CompanySettings,
   options?: {
+    documents?: { title: string; bodyHtml: string }[]
     hideLogo?: boolean
     hideClinicHeader?: boolean
     compactLayout?: boolean
@@ -134,14 +135,18 @@ export function printPDF(
       margin-bottom: 4px;
     }
     @media print {
+      .print-document + .print-document { break-before: page; }
       body { padding: ${options?.compactLayout ? '0' : '16px'}; }
     }
   </style>
 </head>
 <body>
+  ${(options?.documents || [{ title, bodyHtml }]).map(({ title, bodyHtml }) => `
+    <section class="print-document">
   ${clinicHeader}
   ${!options?.hideTitle ? `<div style="text-align: center; margin-bottom: ${titleMargin};"><h2>${title}</h2><p style="font-size: ${options?.compactLayout ? '7pt' : '10pt'}; color: #666; margin-top: ${generatedMarginTop};">Gerado em: ${new Date().toLocaleString('pt-BR')}</p></div>` : ''}
   ${bodyHtml}
+    </section>`).join('')}
 </body>
 </html>`)
   win.document.close()

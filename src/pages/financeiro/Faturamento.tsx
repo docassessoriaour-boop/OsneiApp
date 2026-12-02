@@ -118,6 +118,13 @@ export default function Faturamento() {
     items: [{ ...emptyItem }]
   })
 
+  const [printMonth, setPrintMonth] = useState(() => {
+    const now = new Date()
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+  })
+  const monthlyInvoices = invoices.filter(inv => printMonth && inv.due_date?.slice(0, 7) === printMonth)
+    .sort((a, b) => a.due_date.localeCompare(b.due_date))
+
   const filtered = invoices.filter(inv => {
     const matchesSearch = (inv.client_name || '').toLowerCase().includes(search.toLowerCase()) ||
                           inv.id.includes(search);
@@ -488,7 +495,7 @@ export default function Faturamento() {
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null)
 
-  function printInvoice(inv: Invoice) {
+  function invoiceDocument(inv: Invoice) {
     const safeItems = inv.items || []
     const patient = patients.find(p => p.id === inv.patient_id)
     const itemsHtml = safeItems.map(item => `
@@ -500,7 +507,7 @@ export default function Faturamento() {
       </tr>
     `).join('')
 
-    printPDF(`FATURA #${inv.id.slice(0, 8).toUpperCase()}`, `
+    return { title: `FATURA #${inv.id.slice(0, 8).toUpperCase()}`, bodyHtml: `
       <h2 style="text-align:center; text-transform:uppercase; margin-bottom: 20px;">Fatura de Prestação de Serviços</h2>
       <div style="display:flex; justify-content:space-between; margin-bottom: 20px;">
         <div>
@@ -554,7 +561,7 @@ export default function Faturamento() {
           <p>Cliente / Responsável</p>
         </div>
       </div>
-    `, clinic)
+    ` }
   }
 
   function handleOpenDetails(inv: Invoice) {
@@ -569,7 +576,13 @@ export default function Faturamento() {
           <h1 className="text-2xl font-bold tracking-tight">Faturamento</h1>
           <p className="text-muted-foreground">Gerencie faturas e gere lançamentos automáticos no financeiro</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="text-sm">Mês de vencimento
+            <Input type="month" value={printMonth} onChange={e => setPrintMonth(e.target.value)} />
+          </label>
+          <Button variant="outline" disabled={!monthlyInvoices.length} onClick={() =>
+            printPDF(`Faturas — ${printMonth}`, '', clinic, { documents: monthlyInvoices.map(invoiceDocument) })
+          }><Printer className="h-4 w-4" /> Imprimir faturas do mês ({monthlyInvoices.length})</Button>
           <Button variant="outline" onClick={() => setBatchDialogOpen(true)} className="gap-2">
             <Layers className="h-4 w-4" /> Gerar via Contratos
           </Button>
@@ -674,7 +687,7 @@ export default function Faturamento() {
                   </TableCell>
                   <TableCell className="text-right">
                     <div className="flex justify-end gap-2">
-                      <Button variant="ghost" size="icon" onClick={() => printInvoice(inv)} title="Imprimir Fatura">
+                      <Button variant="ghost" size="icon" onClick={() => { const doc = invoiceDocument(inv); printPDF(doc.title, doc.bodyHtml, clinic) }} title="Imprimir Fatura">
                         <Printer className="h-4 w-4" />
                       </Button>
                        {inv.status === 'pago' || inv.status === 'parcial' ? (
